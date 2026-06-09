@@ -1,0 +1,96 @@
+version: '3.8'
+
+services:
+
+  # ── Databases ──────────────────────────────────────────────────────────────
+
+  auth_db:
+    image: postgres:15
+    container_name: auth_db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: auth_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - auth_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  transaction_db:
+    image: postgres:15
+    container_name: transaction_db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: transaction_db
+    ports:
+      - "5433:5432"
+    volumes:
+      - transaction_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── Backend services ────────────────────────────────────────────────────────
+
+  auth-service:
+    build: ./auth-service
+    container_name: auth-service
+    ports:
+      - "4001:4001"
+    environment:
+      PORT: 4001
+      DATABASE_URL: postgresql://postgres:password@auth_db:5432/auth_db
+      JWT_SECRET: your_jwt_secret_here
+      JWT_EXPIRES_IN: 7d
+      NODE_ENV: production
+    depends_on:
+      auth_db:
+        condition: service_healthy
+
+  transaction-service:
+    build: ./transaction-service
+    container_name: transaction-service
+    ports:
+      - "4002:4002"
+    environment:
+      PORT: 4002
+      DATABASE_URL: postgresql://postgres:password@transaction_db:5432/transaction_db
+      JWT_SECRET: your_jwt_secret_here
+      NODE_ENV: production
+    depends_on:
+      transaction_db:
+        condition: service_healthy
+
+  # ── Frontend (Step 4 — not yet built) ──────────────────────────────────────
+  # Uncomment once client/ is built in Step 4.
+  #
+  # client:
+  #   build: ./client
+  #   container_name: client
+  #   ports:
+  #     - "5173:80"
+
+  # ── Reverse proxy ──────────────────────────────────────────────────────────
+
+  nginx:
+    image: nginx:alpine
+    container_name: nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
+    depends_on:
+      - auth-service
+      - transaction-service
+
+volumes:
+  auth_db_data:
+  transaction_db_data:
