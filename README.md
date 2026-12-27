@@ -1,10 +1,12 @@
 # BankCore
 
-A mini core banking system built with a microservices architecture. Features a dedicated Auth Service, a Transaction Service, a React/TypeScript dashboard, Docker containerisation, and AWS EC2 deployment.
+**Full-stack banking simulation · Microservices · React · PostgreSQL**
 
-Built to demonstrate: microservices design, RESTful API development, financial domain logic, containerisation, cloud deployment, automated testing, and logging.
+An educational banking system demonstrating domain separation, REST API integration, JWT authentication, account and transaction workflows, a React dashboard, and containerised backend services.
 
----
+[Architecture](#architecture) · [Local setup](#local-development-setup) · [API reference](#api-documentation) · [Tests](#testing) · [Portfolio](https://evansthedev.vercel.app)
+
+> **Demo scope:** This is a learning and portfolio project, not a production banking system. It uses simulated funds. Use local test data only; production deployment, security hardening and regulatory compliance are outside the verified scope.
 
 ## Table of Contents
 
@@ -37,42 +39,23 @@ BankCore simulates the core infrastructure of a digital bank. It is split into t
 
 A React frontend consumes both services and provides a full banking dashboard for customers and an admin panel for administrators.
 
-All services are Dockerised and deployed together on a single AWS EC2 instance using docker-compose, with Nginx acting as a reverse proxy.
+The two backend services and databases are configured for Docker Compose with Nginx as an API reverse proxy. The React frontend currently runs separately using Vite; the frontend proxy route is disabled in the checked-in configuration. AWS deployment notes below describe a possible deployment approach, not a verified live service.
 
 ---
 
 ## Architecture
 
-```
-                        ┌─────────────────────┐
-                        │   React Frontend     │
-                        │   (Vite + TypeScript)│
-                        │   Port 5173 (dev)    │
-                        └────────┬────────────┘
-                                 │
-                        ┌────────▼────────────┐
-                        │     Nginx Proxy      │
-                        │     Port 80          │
-                        └──────┬──────┬────────┘
-                               │      │
-               ┌───────────────▼┐    ┌▼───────────────────┐
-               │  Auth Service   │    │ Transaction Service  │
-               │  Node/Express   │    │ Node/Express        │
-               │  Port 4001      │    │ Port 4002           │
-               └───────┬─────────┘    └────────┬────────────┘
-                       │                        │
-               ┌───────▼─────────┐    ┌─────────▼──────────┐
-               │  auth_db         │    │  transaction_db      │
-               │  PostgreSQL      │    │  PostgreSQL          │
-               │  Port 5432       │    │  Port 5433           │
-               └──────────────────┘    └────────────────────┘
+```mermaid
+flowchart LR
+    UI[React and TypeScript client] --> AUTH[Auth service]
+    UI --> TX[Transaction service]
+    PROXY[Nginx API proxy] --> AUTH
+    PROXY --> TX
+    AUTH --> ADB[(Auth PostgreSQL)]
+    TX --> TDB[(Transaction PostgreSQL)]
 ```
 
-Each service owns its own database. Services do not share a database — this is intentional microservices design.
-
-The Transaction Service verifies JWT tokens issued by the Auth Service on every protected request.
-
----
+The Vite client uses configurable API base URLs. Each backend service owns its own database; the transaction service validates JWTs for protected requests. Nginx can proxy API traffic. The current compose configuration does not serve the Vite client.
 
 ## Tech Stack
 
@@ -83,7 +66,7 @@ The Transaction Service verifies JWT tokens issued by the Auth Service on every 
 | Frontend | React, Vite, TypeScript, Tailwind CSS, React Query, Recharts |
 | Containerisation | Docker, docker-compose |
 | Reverse Proxy | Nginx |
-| Cloud | AWS EC2 (Ubuntu, t2.micro) |
+| Deployment | Docker Compose; AWS EC2 deployment guide |
 | Testing | Jest, Supertest |
 | Logging | Winston |
 | Version Control | Git, GitHub |
@@ -182,7 +165,6 @@ bankcore/
 │   └── nginx.conf
 │
 ├── docker-compose.yml
-├── docker-compose.prod.yml
 ├── .gitignore
 └── README.md
 ```
@@ -275,148 +257,36 @@ npm run dev
 
 ## Running With Docker
 
-Docker is the recommended way to run all services together.
+The checked-in `docker-compose.yml` starts both PostgreSQL databases, the authentication and transaction services, and Nginx. Start the client separately.
 
-### Prerequisites
+1. Review `docker-compose.yml` and configure local-only database credentials and a unique shared JWT signing secret before starting. Never commit real secrets.
+2. Start the containers:
 
-- Docker Desktop installed
-- docker-compose installed
+   ```bash
+   docker compose up --build -d
+   docker compose ps
+   ```
 
-### Start all services
+3. Run the migrations if the databases have not been initialised:
 
-```bash
-# From root of project
-docker-compose up --build
-```
+   ```bash
+   docker compose exec auth-service npm run migrate
+   docker compose exec transaction-service npm run migrate
+   ```
 
-This starts:
-- auth-service on port 4001
-- transaction-service on port 4002
-- auth_db (PostgreSQL) on port 5432
-- transaction_db (PostgreSQL) on port 5433
-- client (React) on port 5173
-- nginx reverse proxy on port 80
+4. Start the Vite client in a separate terminal:
 
-### Stop all services
+   ```bash
+   cd client
+   npm install
+   npm run dev
+   ```
 
-```bash
-docker-compose down
-```
+   Open the URL printed by Vite. The client defaults to the auth API at port 4001 and transaction API at port 4002; override these with `VITE_AUTH_API_URL` and `VITE_TRANSACTION_API_URL` when needed.
 
-### Stop and remove volumes (wipe databases)
+5. Stop the containers using `docker compose down`. Add `-v` only when intentionally deleting all local database volumes.
 
-```bash
-docker-compose down -v
-```
-
-### docker-compose.yml
-
-```yaml
-version: '3.8'
-
-services:
-  auth_db:
-    image: postgres:15
-    container_name: auth_db
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: auth_db
-    ports:
-      - "5432:5432"
-    volumes:
-      - auth_db_data:/var/lib/postgresql/data
-
-  transaction_db:
-    image: postgres:15
-    container_name: transaction_db
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: transaction_db
-    ports:
-      - "5433:5432"
-    volumes:
-      - transaction_db_data:/var/lib/postgresql/data
-
-  auth-service:
-    build: ./auth-service
-    container_name: auth-service
-    ports:
-      - "4001:4001"
-    environment:
-      PORT: 4001
-      DATABASE_URL: postgresql://postgres:password@auth_db:5432/auth_db
-      JWT_SECRET: your_jwt_secret_here
-      JWT_EXPIRES_IN: 7d
-      NODE_ENV: production
-    depends_on:
-      - auth_db
-
-  transaction-service:
-    build: ./transaction-service
-    container_name: transaction-service
-    ports:
-      - "4002:4002"
-    environment:
-      PORT: 4002
-      DATABASE_URL: postgresql://postgres:password@transaction_db:5432/transaction_db
-      JWT_SECRET: your_jwt_secret_here
-      NODE_ENV: production
-    depends_on:
-      - transaction_db
-
-  client:
-    build: ./client
-    container_name: client
-    ports:
-      - "5173:80"
-
-  nginx:
-    image: nginx:alpine
-    container_name: nginx
-    ports:
-      - "80:80"
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
-    depends_on:
-      - auth-service
-      - transaction-service
-      - client
-
-volumes:
-  auth_db_data:
-  transaction_db_data:
-```
-
-### nginx/nginx.conf
-
-```nginx
-events {}
-
-http {
-  server {
-    listen 80;
-
-    location /auth/ {
-      proxy_pass http://auth-service:4001/;
-      proxy_set_header Host $host;
-      proxy_set_header X-Real-IP $remote_addr;
-    }
-
-    location /api/ {
-      proxy_pass http://transaction-service:4002/;
-      proxy_set_header Host $host;
-      proxy_set_header X-Real-IP $remote_addr;
-    }
-
-    location / {
-      proxy_pass http://client:80/;
-      proxy_set_header Host $host;
-    }
-  }
-}
-```
+The Nginx configuration forwards `/auth/` and `/api/` to the respective backend services. Its frontend location is commented out. Do not expose this demonstration stack or its database ports to the public internet.
 
 ---
 
@@ -431,11 +301,11 @@ Authorization: Bearer <token>
 
 ### Auth Service API
 
-**Base URL:** `http://localhost:4001`
+**Direct base URL:** `http://localhost:4001` (use the `/auth/` prefix only when accessing the Nginx proxy).
 
 ---
 
-#### POST /auth/register
+#### POST /register
 
 Register a new user.
 
@@ -471,7 +341,7 @@ Register a new user.
 
 ---
 
-#### POST /auth/login
+#### POST /login
 
 Login and receive a JWT token.
 
@@ -503,7 +373,7 @@ Login and receive a JWT token.
 
 ---
 
-#### GET /auth/me
+#### GET /me
 
 Get the currently authenticated user's profile.
 
@@ -525,7 +395,7 @@ Get the currently authenticated user's profile.
 
 ---
 
-#### POST /auth/logout
+#### POST /logout
 
 Logout the current user (client-side token removal).
 
@@ -971,77 +841,11 @@ CREATE INDEX idx_transactions_created_at ON transactions(created_at);
 
 ## AWS Deployment
 
-### Prerequisites
+Deployment is a separate step from local development. The current Compose configuration is a backend-oriented demo, not a hardened public deployment.
 
-- AWS account (free tier)
-- EC2 instance — Ubuntu 22.04, t2.micro
-- Security group inbound rules: port 22 (SSH), port 80 (HTTP)
-- Key pair (.pem file) downloaded
+Before exposing a hosted environment, use a dedicated development account and test data, configure secrets outside the repository, restrict database and service ports to private networks, add HTTPS and verify access control. Build and serve the frontend separately or configure a reviewed frontend container and proxy route.
 
-### Step 1 — SSH into EC2
-
-```bash
-chmod 400 your-key.pem
-ssh -i your-key.pem ubuntu@your-ec2-public-ip
-```
-
-### Step 2 — Install Docker on EC2
-
-```bash
-sudo apt update
-sudo apt install -y docker.io docker-compose
-sudo systemctl enable docker
-sudo systemctl start docker
-sudo usermod -aG docker ubuntu
-# Log out and back in for group change to take effect
-```
-
-### Step 3 — Clone your repo on EC2
-
-```bash
-git clone https://github.com/Evanz-12/bankcore.git
-cd bankcore
-```
-
-### Step 4 — Set environment variables
-
-```bash
-# Edit docker-compose.yml directly on the server
-# Replace placeholder values with real secrets
-nano docker-compose.yml
-```
-
-### Step 5 — Build and run
-
-```bash
-docker-compose -f docker-compose.yml up --build -d
-```
-
-The `-d` flag runs everything in the background.
-
-### Step 6 — Verify services are running
-
-```bash
-docker ps
-# Should show: auth-service, transaction-service, client, nginx, auth_db, transaction_db
-```
-
-### Step 7 — Access the app
-
-Open your browser: `http://your-ec2-public-ip`
-
-Nginx routes:
-- `/` → React frontend
-- `/auth/` → Auth Service
-- `/api/` → Transaction Service
-
-### Updating the deployment
-
-```bash
-git pull origin main
-docker-compose down
-docker-compose up --build -d
-```
+A live AWS instance and successful production deployment have not been verified as part of this documentation refresh.
 
 ---
 
@@ -1101,7 +905,7 @@ dist/
 - [ ] Jest tests — transaction service (8 tests)
 - [ ] Winston logging — both services
 - [ ] AWS EC2 deployment
-- [ ] README complete with screenshots
+- [ ] README and screenshots
 
 ---
 
